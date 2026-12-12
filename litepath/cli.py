@@ -335,16 +335,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     lappd_batch.add_argument("--events", type=int, default=-1,
                              help="Number of events (default: 100, or grid "
-                                  "nx*nz / line count of --muon-file)")
+                                  "nx*nz / line count of --muon-file, or for "
+                                  "intercept grids n_alpha*n_beta*events-per-point)")
     lappd_batch.add_argument("--source", choices=["cherenkov", "spot"], default="cherenkov",
                              help="Light source definition (default: cherenkov). "
                                   "'cherenkov' = tracked muon cone, "
                                   "'spot' = directed diverging beam")
-    lappd_batch.add_argument("--sample-mode", choices=["random", "grid", "fixed"],
+    lappd_batch.add_argument("--sample-mode", choices=["random", "grid", "fixed", "intercept"],
                              default="random",
                              help="Where to place the source (default: random). "
                                   "random/grid aim at the photocathode; "
-                                  "fixed uses --muon-fixed/--muon-file")
+                                  "fixed uses --muon-fixed/--muon-file; "
+                                  "intercept builds tracks from --target, "
+                                  "--alpha/--beta and --back-distance")
     lappd_batch.add_argument("--grid-steps", nargs=2, type=int, default=[9, 5],
                              metavar=("NX", "NZ"),
                              help="Grid size for --sample-mode grid: NX transverse "
@@ -365,9 +368,42 @@ def build_parser() -> argparse.ArgumentParser:
                              help="Angular spread (deg) of the launched source")
     lappd_batch.add_argument("--intercept", nargs=3, type=float, default=None,
                              metavar=("X", "Y", "Z"),
-                             help="Aim target (photocathode intercept point): "
-                                  "'x y z'. Overrides aiming at the PC centre "
-                                  "and is recorded in the truth table")
+                             help="random/grid modes: aim target 'x y z' "
+                                  "(absolute, housing frame). Overrides aiming at "
+                                  "the PC centre and is recorded in the truth table. "
+                                  "For tracks through an exact point at set angles "
+                                  "use --sample-mode intercept")
+    icpt = lappd_batch.add_argument_group(
+        "intercept mode (--sample-mode intercept)",
+        "Each track passes through --target on the photocathode plane. Angles "
+        "are projected angles from the photocathode normal: alpha = atan(dx/|dz|) "
+        "in x-z (across the strips), beta = atan(dy/|dz|) in y-z (along the "
+        "strips). The muon travels toward -z, into the photocathode. Each angle "
+        "is fixed (default), scanned with --*-grid, or drawn uniformly from "
+        "value ± --*-spread.")
+    icpt.add_argument("--target", nargs=2, type=float, default=None,
+                      metavar=("X", "Y"),
+                      help="Intercept point on the photocathode plane, mm from "
+                           "the photocathode centre (default: 0 0)")
+    icpt.add_argument("--back-distance", type=float, default=None, metavar="MM",
+                      help="Distance from the muon start to the target, along "
+                           "the track (default: 500)")
+    icpt.add_argument("--alpha", type=float, default=None, metavar="DEG",
+                      help="x-z angle, across strips (default: 0)")
+    icpt.add_argument("--beta", type=float, default=None, metavar="DEG",
+                      help="y-z angle, along strips (default: 0)")
+    icpt.add_argument("--alpha-grid", nargs=3, type=float, default=None,
+                      metavar=("MIN", "MAX", "N"),
+                      help="Scan alpha over N evenly spaced values")
+    icpt.add_argument("--beta-grid", nargs=3, type=float, default=None,
+                      metavar=("MIN", "MAX", "N"),
+                      help="Scan beta over N evenly spaced values")
+    icpt.add_argument("--alpha-spread", type=float, default=None, metavar="DEG",
+                      help="Draw alpha uniformly from alpha ± DEG per event")
+    icpt.add_argument("--beta-spread", type=float, default=None, metavar="DEG",
+                      help="Draw beta uniformly from beta ± DEG per event")
+    icpt.add_argument("--events-per-point", type=int, default=None, metavar="K",
+                      help="Events per grid point (default: 1)")
     lappd_batch.add_argument("--wavelength", type=float, default=350.0,
                              help="Photon wavelength in nm (default: 350)")
     lappd_batch.add_argument("--lappd-response", action="store_true",
@@ -704,10 +740,42 @@ def lappd_batch_command(args: argparse.Namespace) -> None:
     from litepath.geometry.build import build_single_lappd_geometry
 
     # --events default: grid product, muon-file line count, or 100
+    intercept_flags = {
+        "--target": args.target, "--back-distance": args.back_distance,
+        "--alpha": args.alpha, "--beta": args.beta,
+        "--alpha-grid": args.alpha_grid, "--beta-grid": args.beta_grid,
+        "--alpha-spread": args.alpha_spread, "--beta-spread": args.beta_spread,
+        "--events-per-point": args.events_per_point,
+    }
+    if args.sample_mode == "intercept":
+        if args.intercept:
+            print("Error: --intercept is for the random/grid modes; with "
+                  "--sample-mode intercept give the point as --target X Y "
+                  "(relative to the photocathode centre)")
+            return
+    else:
+        used = [name for name, value in intercept_flags.items() if value is not None]
+        if used:
+            print(f"Error: {', '.join(used)} need --sample-mode intercept")
+            return
+    for name in ("alpha_grid", "beta_grid"):
+        grid = getattr(args, name)
+        if grid is not None:
+            if grid[2] != int(grid[2]) or grid[2] < 1:
+                print(f"Error: --{name.replace('_', '-')} N must be a whole number >= 1")
+                return
+            setattr(args, name, (grid[0], grid[1], int(grid[2])))
+    events_per_point = args.events_per_point if args.events_per_point is not None else 1
+
     n_events = args.events
     if n_events == -1:
         if args.sample_mode == "grid":
             n_events = args.grid_steps[0] * args.grid_steps[1]
+        elif args.sample_mode == "intercept" and (args.alpha_grid or args.beta_grid):
+            n_events = events_per_point
+            for grid in (args.alpha_grid, args.beta_grid):
+                if grid is not None:
+                    n_events *= grid[2]
         elif args.muon_file and args.muon_file.exists():
             n_events = _count_muon_lines(args.muon_file)
         else:
@@ -741,6 +809,15 @@ def lappd_batch_command(args: argparse.Namespace) -> None:
         muon_file=args.muon_file,
         grid_steps=(nx, nz),
         max_track_length_m=args.max_track_length,
+        target_xy=tuple(args.target) if args.target is not None else (0.0, 0.0),
+        back_distance_mm=args.back_distance if args.back_distance is not None else 500.0,
+        alpha_deg=args.alpha if args.alpha is not None else 0.0,
+        beta_deg=args.beta if args.beta is not None else 0.0,
+        alpha_grid=args.alpha_grid,
+        beta_grid=args.beta_grid,
+        alpha_spread_deg=args.alpha_spread if args.alpha_spread is not None else 0.0,
+        beta_spread_deg=args.beta_spread if args.beta_spread is not None else 0.0,
+        events_per_point=events_per_point,
         lappd_response=args.lappd_response,
         max_bounces=args.max_bounces,
         water_absorption_mm=args.water_absorption_mm,
@@ -771,6 +848,31 @@ def lappd_batch_command(args: argparse.Namespace) -> None:
           f"half: {pc[6]:.1f} mm")
     print(f"  Source: {config.source}, sample-mode: {config.sample_mode}, "
           f"events: {config.n_events}")
+
+    if config.sample_mode == "intercept":
+        from litepath.lappd_batch import check_intercept_config, intercept_grid_points
+        try:
+            check_intercept_config(config, geometry)
+        except ValueError as exc:
+            print(f"Error: {exc}")
+            return
+
+        def _describe(name, value, grid, spread):
+            if grid is not None:
+                return f"{name} grid {grid[0]:g}..{grid[1]:g} ({grid[2]} steps)"
+            if spread > 0:
+                return f"{name} {value:g} ± {spread:g} (uniform)"
+            return f"{name} {value:g}"
+        print(f"  Intercept: target ({config.target_xy[0]:g}, {config.target_xy[1]:g}) mm "
+              f"from PC centre, back distance {config.back_distance_mm:g} mm, "
+              + _describe("alpha", config.alpha_deg, config.alpha_grid, config.alpha_spread_deg)
+              + ", "
+              + _describe("beta", config.beta_deg, config.beta_grid, config.beta_spread_deg))
+        if config.alpha_grid is not None or config.beta_grid is not None:
+            per_pass = intercept_grid_points(config) * config.events_per_point
+            if config.n_events != per_pass:
+                print(f"  Note: --events {config.n_events} differs from the grid's "
+                      f"{per_pass} events; the grid is cut short or repeated")
 
     if args.show_config:
         print(f"\n{'=' * 20} config {'=' * 20}")

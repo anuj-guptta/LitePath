@@ -22,6 +22,9 @@ from litepath.hits import (
 from litepath.geometry.build import build_single_lappd_geometry
 from litepath.engine.trace import trace_rays
 from litepath.sources.track import compute_track_length
+from litepath.sources.lappd_topology import (
+    direction_from_angles, intercept_track, point_in_box,
+)
 from litepath.lappd_model import build_housing, housing_to_arrays
 from litepath.cherenkov import generate_cherenkov_photons
 from litepath.lappd_response import process_hit_dicts, LAPPDResponseConfig
@@ -189,6 +192,40 @@ def _trace_single_ray(
     })
 
 
+def track_topology(mode: str, alpha_deg: float, beta_deg: float,
+                   origin: tuple, target_xy: tuple, back_distance_mm: float,
+                   housing: dict) -> dict:
+    """The viewer's muon track, using the batch-mode definitions.
+
+    ``mode`` "origin": start at *origin* (absolute, housing frame).
+    ``mode`` "intercept": pass through *target_xy* (mm from the photocathode
+    centre) on the photocathode plane, starting *back_distance_mm* back along
+    the track.  Raises ``ValueError`` for unusable input.
+    """
+    if mode == "intercept":
+        track = intercept_track(target_xy, alpha_deg, beta_deg, back_distance_mm,
+                                housing["pc_center"])
+        start, intercept = track["start"], track["intercept"]
+    elif mode == "origin":
+        track = {"dir": direction_from_angles(alpha_deg, beta_deg)}
+        start, intercept = tuple(float(v) for v in origin), None
+    else:
+        raise ValueError(f"unknown mode {mode!r}")
+    d = track["dir"]
+    warning = None
+    if point_in_box(start, housing["center"], housing["half"]):
+        warning = "Start point is inside the housing"
+    return {
+        "x": start[0], "y": start[1], "z": start[2],
+        "dir": {"x": d[0], "y": d[1], "z": d[2]},
+        "intercept": (None if intercept is None else
+                      {"x": intercept[0], "y": intercept[1], "z": intercept[2]}),
+        "alpha": alpha_deg, "beta": beta_deg,
+        "theta_inc": math.degrees(math.acos(min(1.0, -d[2]))),
+        "warning": warning,
+    }
+
+
 def _sanitise(obj):
     """Recursively convert numpy scalars to plain Python types."""
     if isinstance(obj, dict):
@@ -261,13 +298,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <h3>Source</h3>
   <label id="originX"><span style="width:80px;">X</span> <input type="number" id="mx" value="0" step="50" style="width:70px;"></label>
   <label id="originY"><span style="width:80px;">Y</span> <input type="number" id="my" value="-45" step="10" style="width:70px;"></label>
-  <label id="interceptX" style="display:none;"><span style="width:80px;">X target</span> <input type="number" id="tx" value="0" step="10" style="width:70px;"></label>
-  <label id="interceptY" style="display:none;"><span style="width:80px;">Y target</span> <input type="number" id="ty" value="-45" step="10" style="width:70px;"></label>
-  <label>Z <input type="number" id="mz" value="500" step="50" style="width:70px;"></label>
-  <label>θ (vertical °) <input type="range" id="theta" min="-90" max="90" step="1" value="0"><span id="thetaVal" style="min-width:32px;text-align:right;display:inline-block;color:#aea;">0</span></label>
-  <label>φ (horizontal °) <input type="range" id="phi" min="-180" max="180" step="1" value="0"><span id="phiVal" style="min-width:36px;text-align:right;display:inline-block;color:#aea;">0</span></label>
+  <label id="interceptX" style="display:none;" title="mm from the photocathode centre"><span style="width:80px;">Target X</span> <input type="number" id="tx" value="0" step="10" style="width:70px;"></label>
+  <label id="interceptY" style="display:none;" title="mm from the photocathode centre"><span style="width:80px;">Target Y</span> <input type="number" id="ty" value="0" step="10" style="width:70px;"></label>
+  <label id="originZ">Z <input type="number" id="mz" value="500" step="50" style="width:70px;"></label>
+  <label id="backLabel" style="display:none;" title="distance from the muon start to the target, along the track (mm)">Back dist <input type="number" id="back" value="500" min="1" step="50" style="width:70px;"></label>
+  <label title="x-z angle from the normal, atan(dx/|dz|): across the strips">α (x-z °) <input type="range" id="alpha" min="-89" max="89" step="1" value="0"><span id="alphaVal" style="min-width:32px;text-align:right;display:inline-block;color:#aea;">0</span></label>
+  <label title="y-z angle from the normal, atan(dy/|dz|): along the strips">β (y-z °) <input type="range" id="beta" min="-89" max="89" step="1" value="0"><span id="betaVal" style="min-width:32px;text-align:right;display:inline-block;color:#aea;">0</span></label>
+  <div class="stat">θ<sub>inc</sub> (off normal): <span id="thetaInc">0.0</span>°</div>
+  <div class="stat" id="trackWarn" style="color:#e96;display:none;"></div>
   <label style="margin-top:-4px;font-size:11px;">
-    <input type="checkbox" id="interceptMode"> Intercept mode (set PC hit)
+    <input type="checkbox" id="interceptMode"> Intercept mode (target on PC, from its centre)
   </label>
   <label>Photons/cm <input type="number" id="nPhotons" value="150" min="1" max="5000" step="1" style="width:90px;"></label>
   <label id="spreadLabel" style="display:none;">Spread (°) <input type="range" id="spread" min="0" max="10" step="0.1" value="2"><span id="spreadVal">2.0</span></label>
@@ -280,7 +320,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </div>
 <div id="canvas-container">
   <div id="status">LAPPD housing · drag to orbit · scroll to zoom</div>
-  <div id="axis-label"><span class="c">X</span> tangential · <span class="y">Y</span> vertical · <span class="z">Z</span> radial</div>
+  <div id="axis-label"><span class="c">X</span> tangential, across strips · <span class="y">Y</span> vertical, along strips · <span class="z">Z</span> radial</div>
 </div>
 <div id="displayPanel" class="side-panel"></div>
 
@@ -524,53 +564,51 @@ spreadSlider.addEventListener('input', () => {
   spreadVal.textContent = parseFloat(spreadSlider.value).toFixed(1);
 });
 
-// ---- Direction from theta/phi ----
-const thetaSlider = document.getElementById('theta');
-const phiSlider = document.getElementById('phi');
+// ---- Track topology ----
+// Start point and direction come from the server (/api/topology), which uses
+// litepath.sources.lappd_topology: the same definitions as
+// `litepath batch-lappd --sample-mode intercept`.
+//   α = atan(dx/|dz|) (x-z, across strips), β = atan(dy/|dz|) (y-z, along strips)
+const alphaSlider = document.getElementById('alpha');
+const betaSlider = document.getElementById('beta');
 
-function getDirection() {
-  // θ = elevation (°): 0=horizontal, +90=up (Y), -90=down (-Y)
-  // φ = azimuth (°): 0=toward detector (-Z), +90=right (+X), -90=left (-X)
-  const tr = parseFloat(thetaSlider.value) * Math.PI / 180;
-  const pr = parseFloat(phiSlider.value) * Math.PI / 180;
-  return {
-    x: Math.cos(tr) * Math.sin(pr),
-    y: Math.sin(tr),
-    z: -Math.cos(tr) * Math.cos(pr),
-  };
+function topologyQuery() {
+  const q = new URLSearchParams({ alpha: alphaSlider.value, beta: betaSlider.value });
+  if (document.getElementById('interceptMode').checked) {
+    q.set('mode', 'intercept');
+    q.set('tx', parseFloat(document.getElementById('tx').value) || 0);
+    q.set('ty', parseFloat(document.getElementById('ty').value) || 0);
+    q.set('back', parseFloat(document.getElementById('back').value) || 500);
+  } else {
+    q.set('mode', 'origin');
+    q.set('x', parseFloat(document.getElementById('mx').value) || 0);
+    q.set('y', parseFloat(document.getElementById('my').value) || 0);
+    q.set('z', parseFloat(document.getElementById('mz').value) || 500);
+  }
+  return q.toString();
 }
 
-function getPosition() {
-  const z = parseFloat(document.getElementById('mz').value) || 500;
-  const dir = getDirection();
-  if (document.getElementById('interceptMode').checked) {
-    // Intercept mode: user sets (target_x, target_y) on the PC plane
-    // and direction (θ, φ).  Compute the origin so the ray passes
-    // through that intercept point.
-    const tx = parseFloat(document.getElementById('tx').value) || 0;
-    const ty = parseFloat(document.getElementById('ty').value) || 0;
-    const pc_z = h.pc_center[2];   // PC plane Z
-    const t = (pc_z - z) / dir.z;  // distance from origin to PC plane
-    return {
-      x: tx - dir.x * t,
-      y: ty - dir.y * t,
-      z: z,
-      intercept: { x: tx, y: ty, z: pc_z },
-    };
+function showTrackInfo(track) {
+  const warn = document.getElementById('trackWarn');
+  const msg = track.error || track.warning;
+  warn.textContent = msg || '';
+  warn.style.display = msg ? '' : 'none';
+  if (!track.error) {
+    document.getElementById('thetaInc').textContent = track.theta_inc.toFixed(1);
   }
-  return {
-    x: parseFloat(document.getElementById('mx').value) || 0,
-    y: parseFloat(document.getElementById('my').value) || 0,
-    z: z,
-  };
+}
+
+async function fetchTrack() {
+  const resp = await fetch('/api/topology?' + topologyQuery());
+  const track = await resp.json();
+  showTrackInfo(track);
+  return track;
 }
 
 // ---- Aim reticle (ring on LAPPD surface) ----
 let aimReticle = null;
 
-function updateAimReticle() {
-  const pos = getPosition();
-  const dir = getDirection();
+function updateAimReticle(pos, dir) {
   fetch(`/api/aim?ox=${pos.x}&oy=${pos.y}&oz=${pos.z}&dx=${dir.x.toFixed(6)}&dy=${dir.y.toFixed(6)}&dz=${dir.z.toFixed(6)}`)
     .then(r => r.json())
     .then(data => {
@@ -595,45 +633,50 @@ function updateAimReticle() {
     .catch(() => {});
 }
 
-function updateScene() {
-  const pos = getPosition();
-  const dir = getDirection();
-  updateMuonMarker(pos, dir);
-  if (!pos.intercept) updateAimReticle();
+let sceneSeq = 0;
+async function updateScene() {
+  const seq = ++sceneSeq;
+  const track = await fetchTrack();
+  if (seq !== sceneSeq || track.error) return;  // superseded, or invalid input
+  updateMuonMarker(track, track.dir);
+  if (track.intercept) {
+    if (aimReticle) { scene.remove(aimReticle); aimReticle = null; }
+  } else {
+    updateAimReticle(track, track.dir);
+  }
 }
 
-// Intercept mode toggle — swap origin X/Y for target X/Y
+// Intercept mode toggle — swap origin X/Y/Z for target X/Y and back distance
 function updateInterceptMode() {
   const on = document.getElementById('interceptMode').checked;
-  document.getElementById('originX').style.display = on ? 'none' : '';
-  document.getElementById('originY').style.display = on ? 'none' : '';
-  document.getElementById('interceptX').style.display = on ? '' : 'none';
-  document.getElementById('interceptY').style.display = on ? '' : 'none';
+  for (const id of ['originX', 'originY', 'originZ'])
+    document.getElementById(id).style.display = on ? 'none' : '';
+  for (const id of ['interceptX', 'interceptY', 'backLabel'])
+    document.getElementById(id).style.display = on ? '' : 'none';
   updateScene();
 }
 document.getElementById('interceptMode').addEventListener('change', updateInterceptMode);
 
-thetaSlider.addEventListener('input', () => {
-  document.getElementById('thetaVal').textContent = thetaSlider.value;
+alphaSlider.addEventListener('input', () => {
+  document.getElementById('alphaVal').textContent = alphaSlider.value;
   updateScene();
 });
-phiSlider.addEventListener('input', () => {
-  document.getElementById('phiVal').textContent = phiSlider.value;
+betaSlider.addEventListener('input', () => {
+  document.getElementById('betaVal').textContent = betaSlider.value;
   updateScene();
 });
-document.getElementById('mx').addEventListener('input', updateScene);
-document.getElementById('my').addEventListener('input', updateScene);
-document.getElementById('tx').addEventListener('input', updateScene);
-document.getElementById('ty').addEventListener('input', updateScene);
-document.getElementById('mz').addEventListener('input', updateScene);
+for (const id of ['mx', 'my', 'mz', 'tx', 'ty', 'back'])
+  document.getElementById(id).addEventListener('input', updateScene);
 
 setMode('cherenkov');
 updateScene();
 
 // ---- Trace ----
 async function runTrace() {
-  const pos = getPosition();
-  const dir = getDirection();
+  const track = await fetchTrack();
+  if (track.error) return;
+  const pos = track;
+  const dir = track.dir;
   updateMuonMarker(pos, dir);
   const nPhotons = parseInt(document.getElementById('nPhotons').value) || 150;
 
@@ -925,6 +968,8 @@ class LAPPDServer(BaseHTTPRequestHandler):
             self._handle_trace(qs)
         elif path == "/api/aim":
             self._handle_aim(qs)
+        elif path == "/api/topology":
+            self._handle_topology(qs)
         else:
             self.send_error(404)
 
@@ -985,6 +1030,22 @@ class LAPPDServer(BaseHTTPRequestHandler):
                 _tb.print_exc()
 
         self._send_json(result)
+
+    def _handle_topology(self, qs: dict):
+        """Muon start point and direction from the panel's settings."""
+        try:
+            self._send_json(track_topology(
+                mode=qs.get("mode", ["origin"])[0],
+                alpha_deg=float(qs.get("alpha", ["0"])[0]),
+                beta_deg=float(qs.get("beta", ["0"])[0]),
+                origin=tuple(float(qs.get(k, [d])[0])
+                             for k, d in (("x", "0"), ("y", "0"), ("z", "500"))),
+                target_xy=(float(qs.get("tx", ["0"])[0]), float(qs.get("ty", ["0"])[0])),
+                back_distance_mm=float(qs.get("back", ["500"])[0]),
+                housing=self._housing,
+            ))
+        except (ValueError, TypeError) as exc:
+            self._send_json({"error": str(exc)})
 
     def _handle_aim(self, qs: dict):
         try:

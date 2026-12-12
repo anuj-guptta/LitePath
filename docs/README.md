@@ -46,6 +46,14 @@ python -m litepath batch-lappd \
     --source spot --n-photons 5000 --spread-deg 2 \
     --intercept 0 -45 3.5 --lappd-response
 
+# Standalone LAPPD: 200 muons on one exact track through a photocathode point
+python -m litepath batch-lappd --sample-mode intercept \
+    --target 20 -30 --alpha 25 --beta -10 --back-distance 500 --events 200
+
+# Same target, grid of angles (9 x 5 points, 10 events each)
+python -m litepath batch-lappd --sample-mode intercept --target 20 -30 \
+    --alpha-grid -40 40 9 --beta-grid -20 20 5 --events-per-point 10
+
 # Direction fit for a single event (grid scan, runs raytracing per hypothesis)
 python -m litepath fit results/output.h5 --event 0 --show
 
@@ -230,9 +238,34 @@ Two light sources, matching `viz-lappd`:
   the muon's start until it passes behind the plane of the housing's back
   face (light emitted there cannot reach the forward-facing photocathode).
   A muon that never gets behind the module stops at `--max-track-length`.
-  Sampled with `--sample-mode random|grid|fixed`.
+  Sampled with `--sample-mode random|grid|fixed|intercept`.
 * `--source spot` — a directed diverging beam from a point, optionally
   aimed at a specific photocathode point via `--intercept x y z`.
+
+**Intercept mode** (`--sample-mode intercept`) builds each track from:
+
+* `--target X Y`: the point where the track crosses the photocathode plane,
+  in mm from the photocathode centre (the centre is at (0, −45, 3.5) mm in
+  the housing frame);
+* two projected angles from the photocathode normal (+z):
+  **α** = atan(dx/|dz|) in the x-z plane (across the strips) and
+  **β** = atan(dy/|dz|) in the y-z plane (along the strips; the strips run
+  along y). The muon travels toward −z, so its direction is
+  (tan α, tan β, −1) normalised. The total angle off the normal is
+  θ_inc = atan(√(tan²α + tan²β)), e.g. 54.7° for α = β = 45°;
+* `--back-distance L`: the start point is L mm back from the target, along
+  the track.
+
+Each angle is fixed (`--alpha`/`--beta`, default 0), scanned
+(`--alpha-grid`/`--beta-grid MIN MAX N`), or drawn uniformly per event from
+value ± `--alpha-spread`/`--beta-spread`. Grid and spread can be mixed across
+the two angles but not on the same one. With fixed angles every event has
+the same track; only the photon generation differs. Grid events run α
+slowest, then β, then `--events-per-point` repeats. The run stops if a start
+point would be inside the housing. The truth table records the start point,
+direction and the absolute intercept (`intercept_x/y/z`); recover the angles
+with `litepath.sources.lappd_topology.angles_from_direction`. The
+`viz-lappd` viewer uses the same α/β and intercept definitions.
 
 ```
 python -m litepath batch-lappd [flags]
@@ -241,8 +274,8 @@ python -m litepath batch-lappd [flags]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--source` | `cherenkov` | Light source: `cherenkov` (tracked muon cone) or `spot` (directed beam) |
-| `--sample-mode` | `random` | Where to place the source: `random`, `grid`, or `fixed` |
-| `--events` | `-1` | Number of events (default: grid `NX*NZ`, muon-file lines, or 100) |
+| `--sample-mode` | `random` | Where to place the source: `random`, `grid`, `fixed`, or `intercept` |
+| `--events` | `-1` | Number of events (default: grid `NX*NZ`, muon-file lines, intercept grid points × `--events-per-point`, or 100) |
 | `--grid-steps NX NZ` | `9 5` | Grid size for `--sample-mode grid` |
 | `--muon-fixed` | — | Fixed source: `"x y z t0 dx dy dz"` (7 floats) |
 | `--muon-file` | — | File with one `x y z t0 dx dy dz` topology per line |
@@ -250,7 +283,13 @@ python -m litepath batch-lappd [flags]
 | `--max-track-length` | 4.0 | World boundary (m): where light stops for a muon that never passes behind the module |
 | `--n-photons` | 5000 | Photons in the `spot` beam |
 | `--spread-deg` | 2.0 | Angular spread (deg) of the launched source |
-| `--intercept X Y Z` | — | Aim target (photocathode intercept point); overrides aiming at the PC centre and is recorded in the truth table |
+| `--intercept X Y Z` | — | `random`/`grid` only: aim target (absolute, housing frame); overrides aiming at the PC centre and is recorded in the truth table. The direction still depends on the sampled start point and `--spread-deg`; for exact tracks use `--sample-mode intercept` |
+| `--target X Y` | `0 0` | Intercept mode: crossing point on the photocathode plane, mm from its centre |
+| `--back-distance` | 500 | Intercept mode: start point distance from the target, along the track (mm) |
+| `--alpha` / `--beta` | 0 | Intercept mode: x-z / y-z projected angles (deg) |
+| `--alpha-grid` / `--beta-grid MIN MAX N` | — | Intercept mode: scan the angle over N values |
+| `--alpha-spread` / `--beta-spread` | — | Intercept mode: draw the angle uniformly from value ± spread |
+| `--events-per-point` | 1 | Intercept mode: events per grid point |
 | `--wavelength` | 350.0 | Photon wavelength (nm) |
 | `--lappd-response` | false | Enable LAPPD digital readout pipeline (writes `lappd_readouts`) |
 | `--max-bounces` | 0 | Not implemented for `batch-lappd` yet; any other value is an error |
@@ -386,7 +425,11 @@ that fit residuals can be computed for validation.
   [`GEOMETRY_TUNING.md`](GEOMETRY_TUNING.md).
 
 - **`viz-lappd`** — Standalone LAPPD module viewer, served at
-  `http://localhost:8081` (`--host`, `--port` as above).
+  `http://localhost:8081` (`--host`, `--port` as above).  Direction is set
+  with the α (x-z) and β (y-z) sliders, the same angles as
+  `batch-lappd --sample-mode intercept`; "Intercept mode" takes the
+  photocathode target (from its centre) and the distance back along the
+  track instead of a start point.
 - **`benchmark`** — Converts WAGLE ROOT trees (ANNIE data and MC) into the
   batch HDF5 schema for comparison with LitePath output.  Takes
   `--geometry` for the PMT table.  See

@@ -43,7 +43,10 @@ hits were dropped with `--mask-dead`, empty otherwise.
 
 For `batch-lappd` the config also carries the light source and sampling
 parameters (`sample_mode`, `source`, `grid_steps`, `intercept`,
-`spread_deg`, `photons_per_cm`, `n_photons_spot`, …).
+`spread_deg`, `photons_per_cm`, `n_photons_spot`, …).  With
+`--sample-mode intercept` it also carries `target_xy`, `back_distance_mm`,
+`alpha_deg`, `beta_deg`, `alpha_grid`, `beta_grid`, `alpha_spread_deg`,
+`beta_spread_deg` and `events_per_point`; other modes leave them out.
 
 ## Tables (HDF5 datasets)
 
@@ -107,7 +110,7 @@ columns that do not apply to a given source type are NaN.
 | `n_detected_ckv` | int32 | Cherenkov component of `n_detected` |
 | `n_detected_sci` | int32 | Scintillation component of `n_detected` |
 | `spread_deg` | float32 | Spot-beam angular spread (°); NaN for track/burst |
-| `intercept_x/y/z` | float32 | PC target the beam was aimed at (mm); NaN when unused |
+| `intercept_x/y/z` | float32 | PC target the beam was aimed at (mm, absolute); NaN when unused. In `batch-lappd --sample-mode intercept` the point where the track crosses the photocathode plane |
 | `tank_entry_x/y/z` | float32 | (v2) Where the light-emitting stretch starts (mm): the tank entry, or the start point for a muon starting inside the tank. NaN when no light is generated in a tank (muon misses the tank, bursts, spot beams, `batch-lappd`) |
 | `tank_exit_x/y/z` | float32 | (v2) Where it ends: the tank exit (mm). NaN as above. `light_track_length_mm` is the distance from entry to exit |
 
@@ -115,7 +118,7 @@ Source-type semantics:
 
 | `source_type` | Config (`batch-lappd --source`) | Used columns |
 |---------------|---------------------------------|--------------|
-| 0 (track) | `cherenkov` | `pos_*`, `dir_*`, `light_track_length_mm`, `tank_entry_*`/`tank_exit_*` (full detector), `t0` |
+| 0 (track) | `cherenkov` | `pos_*`, `dir_*`, `light_track_length_mm`, `tank_entry_*`/`tank_exit_*` (full detector), `intercept_*` (`batch-lappd --sample-mode intercept`), `t0` |
 | 1 (burst) | `batch --light-burst` | `pos_*`, `t0` (isotropic) |
 | 2 (spot) | `spot` | `pos_*`, `dir_*`, `spread_deg`, `intercept_*`, `t0` |
 

@@ -13,6 +13,13 @@ Both interactive source definitions are supported:
 * ``spot`` — a directed diverging beam from a point (the viewer's spot gun),
   optionally aimed at an intercept point on the photocathode.
 
+Sample modes: ``random`` / ``grid`` place the source in front of the module
+and aim it at the photocathode; ``fixed`` reads explicit topologies;
+``intercept`` builds each track from a photocathode target point, the
+projected angles alpha (x-z) and beta (y-z) and a distance back along the
+track (see ``litepath.sources.lappd_topology``).  The angles are fixed,
+scanned on a grid, or drawn uniformly from a range.
+
 Usage::
 
     python -m litepath batch-lappd --source cherenkov --sample-mode grid \\
@@ -20,6 +27,9 @@ Usage::
 
     python -m litepath batch-lappd --source spot --n-photons 5000 \\
         --spread-deg 2 --intercept 0 -45 3.5 --lappd-response
+
+    python -m litepath batch-lappd --sample-mode intercept --target 20 -30 \\
+        --alpha-grid -40 40 9 --beta 10 --back-distance 500 --events-per-point 5
 """
 
 from __future__ import annotations
@@ -43,6 +53,7 @@ from litepath.optics import C_MM_NS, N_WATER_DEFAULT
 from litepath.geometry.build import Geometry, build_single_lappd_geometry
 from litepath.engine.trace import trace_rays
 from litepath.sources.track import STANDALONE_MAX_TRACK_M, compute_track_length
+from litepath.sources.lappd_topology import intercept_track, point_in_box
 
 
 # Default upstream launch band when sampling muon vertices in front of the
@@ -56,7 +67,7 @@ class LAPPDBatchConfig:
     """Parameters for a standalone-LAPPD batch run."""
 
     n_events: int = 100
-    sample_mode: str = "random"      # "random" | "grid" | "fixed"
+    sample_mode: str = "random"      # "random" | "grid" | "fixed" | "intercept"
     source: str = "cherenkov"        # "cherenkov" | "spot"
 
     # Source parameters
@@ -69,6 +80,17 @@ class LAPPDBatchConfig:
     muon_file: Optional[Path] = None
     grid_steps: tuple[int, int] = (9, 5)   # (n_x, n_z) for "grid"
     max_track_length_m: float = STANDALONE_MAX_TRACK_M  # world boundary
+
+    # sample_mode "intercept" (see litepath.sources.lappd_topology)
+    target_xy: tuple[float, float] = (0.0, 0.0)   # mm, relative to the PC centre
+    back_distance_mm: float = 500.0                # start -> target, along the track
+    alpha_deg: float = 0.0                         # x-z projected angle (across strips)
+    beta_deg: float = 0.0                          # y-z projected angle (along strips)
+    alpha_grid: Optional[tuple[float, float, int]] = None   # (min, max, n)
+    beta_grid: Optional[tuple[float, float, int]] = None
+    alpha_spread_deg: float = 0.0                  # uniform in alpha ± spread
+    beta_spread_deg: float = 0.0
+    events_per_point: int = 1                      # repeats of each grid point
 
     # Response + optics
     lappd_response: bool = True
@@ -90,7 +112,16 @@ def config_to_dict(config: LAPPDBatchConfig) -> dict:
         if isinstance(value, tuple):
             return list(value)
         return value
-    return {k: _clean(v) for k, v in asdict(config).items()}
+    out = {k: _clean(v) for k, v in asdict(config).items()}
+    if config.sample_mode != "intercept":   # settings that only apply there
+        for key in _INTERCEPT_FIELDS:
+            out.pop(key)
+    return out
+
+
+_INTERCEPT_FIELDS = ("target_xy", "back_distance_mm", "alpha_deg", "beta_deg",
+                     "alpha_grid", "beta_grid", "alpha_spread_deg",
+                     "beta_spread_deg", "events_per_point")
 
 
 # ---------------------------------------------------------------------------
@@ -123,6 +154,95 @@ def _scatter_aim(aim: tuple[float, float, float], spread_deg: float,
     return tuple(float(d) for d in dirs[0])
 
 
+def _grid_values(grid: tuple[float, float, int]) -> np.ndarray:
+    lo, hi, n = grid
+    return np.linspace(float(lo), float(hi), int(n))
+
+
+def intercept_grid_points(config: LAPPDBatchConfig) -> int:
+    """Number of distinct (alpha, beta) grid points (1 when nothing is gridded)."""
+    n = 1
+    for grid in (config.alpha_grid, config.beta_grid):
+        if grid is not None:
+            n *= int(grid[2])
+    return n
+
+
+def intercept_angles(event_id: int, config: LAPPDBatchConfig,
+                     rng: np.random.Generator) -> tuple[float, float]:
+    """``(alpha, beta)`` in degrees for one ``intercept``-mode event.
+
+    Grid order: alpha slowest, then beta, then the repeats of a point
+    (``events_per_point``); the sequence wraps if there are more events.
+    A non-gridded angle is fixed, or uniform in value ± spread.
+    """
+    k = max(int(config.events_per_point), 1)
+    point = event_id // k
+    nb = int(config.beta_grid[2]) if config.beta_grid is not None else 1
+
+    if config.alpha_grid is not None:
+        values = _grid_values(config.alpha_grid)
+        alpha = float(values[(point // nb) % len(values)])
+    elif config.alpha_spread_deg > 0:
+        alpha = float(rng.uniform(config.alpha_deg - config.alpha_spread_deg,
+                                  config.alpha_deg + config.alpha_spread_deg))
+    else:
+        alpha = float(config.alpha_deg)
+
+    if config.beta_grid is not None:
+        beta = float(_grid_values(config.beta_grid)[point % nb])
+    elif config.beta_spread_deg > 0:
+        beta = float(rng.uniform(config.beta_deg - config.beta_spread_deg,
+                                 config.beta_deg + config.beta_spread_deg))
+    else:
+        beta = float(config.beta_deg)
+    return alpha, beta
+
+
+def _inside_housing_message(alpha: float, beta: float, config: LAPPDBatchConfig) -> str:
+    return (f"intercept track (alpha={alpha:g}, beta={beta:g} deg, target "
+            f"{tuple(config.target_xy)}) starts inside the housing; increase "
+            f"--back-distance (now {config.back_distance_mm:g} mm)")
+
+
+def check_intercept_config(config: LAPPDBatchConfig, geometry: Geometry) -> None:
+    """Raise ``ValueError`` if the ``intercept``-mode settings are unusable.
+
+    Checks the angle ranges and that every start point lies outside the
+    housing: all grid / fixed points, and the corners and centre of a
+    random spread (each event is checked again when it is generated).
+    """
+    if config.sample_mode != "intercept":
+        return
+    for name, grid, spread in (("alpha", config.alpha_grid, config.alpha_spread_deg),
+                               ("beta", config.beta_grid, config.beta_spread_deg)):
+        if grid is not None and spread > 0:
+            raise ValueError(f"--{name}-grid and --{name}-spread cannot be combined")
+        if grid is not None and int(grid[2]) < 1:
+            raise ValueError(f"--{name}-grid needs at least 1 step")
+        if spread < 0:
+            raise ValueError(f"--{name}-spread must be >= 0")
+    if config.events_per_point < 1:
+        raise ValueError("--events-per-point must be >= 1")
+    if not config.back_distance_mm > 0:
+        raise ValueError("--back-distance must be > 0 mm")
+
+    def candidates(value, grid, spread):
+        if grid is not None:
+            return list(_grid_values(grid))
+        if spread > 0:
+            return [value - spread, value, value + spread]
+        return [value]
+
+    centre, half, pc = _housing_constants(geometry)
+    for alpha in candidates(config.alpha_deg, config.alpha_grid, config.alpha_spread_deg):
+        for beta in candidates(config.beta_deg, config.beta_grid, config.beta_spread_deg):
+            track = intercept_track(config.target_xy, alpha, beta,
+                                    config.back_distance_mm, pc)
+            if point_in_box(track["start"], centre, half):
+                raise ValueError(_inside_housing_message(alpha, beta, config))
+
+
 def sample_source_state(
     event_id: int,
     config: LAPPDBatchConfig,
@@ -148,6 +268,19 @@ def sample_source_state(
             "pos": (x, y, z, t0),
             "dir": _normalize((dx, dy, dz)),
             "pc_centre": tuple(float(v) for v in pc),
+        }
+
+    if config.sample_mode == "intercept":
+        alpha, beta = intercept_angles(event_id, config, rng)
+        track = intercept_track(config.target_xy, alpha, beta,
+                                config.back_distance_mm, pc)
+        if point_in_box(track["start"], centre, half):
+            raise ValueError(_inside_housing_message(alpha, beta, config))
+        return {
+            "pos": (*track["start"], 0.0),
+            "dir": track["dir"],
+            "pc_centre": tuple(float(v) for v in pc),
+            "intercept": track["intercept"],
         }
 
     # random / grid: place the source on a plane upstream of the PC and aim it
@@ -257,6 +390,7 @@ def run_lappd_batch(
         config=config_to_dict(config),
     )
 
+    check_intercept_config(config, geometry)
     if config.muon_file is not None:
         _load_muon_file(config.muon_file)
 
@@ -315,7 +449,7 @@ def run_lappd_batch(
                 "n_detected_sci": n_det_sci,
                 "source_type": source_type,
                 "spread_deg": spread,
-                "intercept": config.intercept,
+                "intercept": state.get("intercept", config.intercept),
             }
             accumulator.append_event(
                 event_id, full, None,

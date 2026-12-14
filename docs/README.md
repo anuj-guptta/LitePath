@@ -540,6 +540,23 @@ python scripts/event_display.py results/
 python scripts/event_display.py results/output.h5
 ```
 
+### `lappd_event_display.py`
+
+Click through standalone-LAPPD events from `batch-lappd` output. Per event:
+photocathode hit map coloured by arrival time (mm from the photocathode
+centre, the same coordinates as `--target`, with the strips shaded and the
+track's shadow and crossing point marked), arrival-time histogram, truth
+(α, β, θ_inc, intercept, start, photons generated/detected), the two
+strip × time readout images (side 0 = −y end, side 1 = +y end; needs
+`--lappd-response`) and per-strip hits and peak amplitudes. Navigate with
+Prev/Next or the arrow keys, Home/End, or type an event ID and press Enter.
+
+```bash
+python scripts/lappd_event_display.py results_icpt/
+python scripts/lappd_event_display.py results_icpt/output.h5 --event 5
+python scripts/lappd_event_display.py results_icpt/ --save pngs/   # one PNG per event, no window
+```
+
 ### `LAPPD_shadowing_map.py`
 
 LAPPD hit maps and shadowing-ratio maps for a muon grid scan, laid out as
@@ -797,5 +814,6 @@ path. Both are off by default (`0.0` = disabled).
 | `scripts/LAPPD_shadowing_map.py` | LAPPD hit and shadowing-ratio maps for a muon grid scan (Yue's layout) |
 | `scripts/pmt_histograms.py` | Per-PMT charge/time histograms |
 | `scripts/event_display.py` | Interactive 3-panel event display |
+| `scripts/lappd_event_display.py` | Click-through event display for standalone-LAPPD (`batch-lappd`) output |
 | `scripts/generate_muon_grid.py` | Generate `MuonStartsAndDirecs` with angular scan |
 | `scripts/load_batch.py` | Template for loading and grouping HDF5 output |

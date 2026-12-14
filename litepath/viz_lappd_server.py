@@ -18,6 +18,7 @@ import numpy as np
 
 from litepath.hits import (
     CID_LAPPD, CID_PMT, CID_INNER_STRUCTURE, HI, HCID, HT, HX, HY, HZ, HNX, HNY, HNZ,
+    HLU, HLV,
 )
 from litepath.geometry.build import build_single_lappd_geometry
 from litepath.engine.trace import trace_rays
@@ -65,6 +66,10 @@ def _hits_array_to_dicts(
             "nz": float(hits[i, HNZ]),
             "t": float(hits[i, HT]),
         }
+        if htype == "photocathode":
+            # Strip coordinates from the kernel, as batch output stores them
+            d["local_u"] = float(hits[i, HLU])
+            d["local_v"] = float(hits[i, HLV])
         if origins is not None:
             d["origin"] = [float(origins[i, 0]), float(origins[i, 1]), float(origins[i, 2])]
         if directions is not None:

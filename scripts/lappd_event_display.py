@@ -14,13 +14,16 @@ Panels (per event):
                        photons generated / detected
   Side 0 / Side 1    – digitised waveforms, strip × time (needs a run with
                        --lappd-response).  Side 0 is the -y end of the
-                       strips, side 1 the +y end.
+                       strips, side 1 the +y end.  Drawn like the viz-lappd
+                       zoom panel: 8 ns around the peak time bin (summed over
+                       strips and both ends, highlighted), blue→red→yellow
+                       from 0 to the largest voltage on either end.
   Per strip          – peak amplitude per strip on each side, and photon
                        hits per strip
 
 Coordinates: housing frame, relative to the photocathode centre.  The stored
-hit columns are local_u = y (along strips) and local_v = -x (across strips);
-strip 0 is at +x.  alpha = atan(dx/|dz|) (x-z), beta = atan(dy/|dz|) (y-z),
+hit columns are local_u = y (along strips) and local_v = -x (across strips).
+Strips are labelled 1-28 as in viz-lappd; strip 1 (array index 0) is at +x.  alpha = atan(dx/|dz|) (x-z), beta = atan(dy/|dz|) (y-z),
 as in ``batch-lappd --sample-mode intercept`` and ``viz-lappd``.
 
 Controls: Prev/Next buttons or left/right arrow keys; type an event ID in the
@@ -47,6 +50,16 @@ from litepath.lappd_response import (
 from litepath.sources.lappd_topology import angles_from_direction
 
 TIME_BIN_NS = 0.1   # lappd_readouts time-bin width (see docs/BATCH_OUTPUT.md)
+ZOOM_HALF_BINS = 40  # viz-lappd zoom: peak bin ± 40 bins (8 ns)
+
+
+def _viz_heat_cmap():
+    """viz-lappd's readout colour scale: blue (0) → red (½) → yellow (max)."""
+    from matplotlib.colors import ListedColormap
+    f = np.linspace(0.0, 1.0, 256)
+    rgb = np.stack([np.minimum(1, 2 * f), np.clip(2 * f - 1, 0, 1),
+                    np.maximum(0, 1 - 2 * f)], axis=1)
+    return ListedColormap(rgb, name="viz_lappd_heat")
 DET_SYS_PMT = 0
 
 
@@ -204,7 +217,7 @@ class LAPPDDisplay:
         ax.set_xlim(-lim, lim)   # seen from the front (+z), as in viz-lappd
         ax.set_ylim(-lim, lim)
         ax.set_aspect("equal")
-        ax.set_xlabel("x from PC centre (mm)    (strip 27 at left, strip 0 at right)")
+        ax.set_xlabel("x from PC centre (mm)    (strip 28 at left, strip 1 at right)")
         ax.set_ylabel("y from PC centre (mm), along strips")
         ax.set_title(f"Photocathode hits: {len(ev['t'])}")
         if ax.get_legend_handles_labels()[0]:
@@ -278,29 +291,30 @@ class LAPPDDisplay:
             self._draw_strip_hits(ev, None)
             return
 
-        vmax = max(float(np.abs(r).max()), 1e-6)
+        # Same scale as the viz-lappd zoom panel
+        vmax = max(float(r.max()), 1e-6)
+        peak = int(r.sum(axis=(0, 2)).argmax())
         n_bins = r.shape[1]
-        extent = (0, n_bins * TIME_BIN_NS, NUM_STRIPS - 0.5, -0.5)
-        for side, ax, label in ((0, self.ax_s0, "Side 0 (−y end)"),
-                                (1, self.ax_s1, "Side 1 (+y end)")):
-            im = ax.imshow(r[:, :, side], aspect="auto", extent=extent,
-                           cmap="magma", vmin=0, vmax=vmax, interpolation="nearest")
+        z0, z1 = max(0, peak - ZOOM_HALF_BINS), min(n_bins, peak + ZOOM_HALF_BINS)
+        cmap = _viz_heat_cmap()
+        extent = (z0 * TIME_BIN_NS, z1 * TIME_BIN_NS, NUM_STRIPS + 0.5, 0.5)
+        for side, ax, label in ((0, self.ax_s0, "Side 0 / End 0 (−y end)"),
+                                (1, self.ax_s1, "Side 1 / End 1 (+y end)")):
+            im = ax.imshow(r[:, z0:z1, side], aspect="auto", extent=extent,
+                           cmap=cmap, vmin=0, vmax=vmax, interpolation="nearest")
+            ax.axvspan(peak * TIME_BIN_NS, (peak + 1) * TIME_BIN_NS,
+                       color="yellow", alpha=0.25, lw=0)
             ax.set_xlabel("time (ns)")
             ax.set_ylabel("strip")
-            ax.set_title(label)
+            ax.set_yticks([1, 5, 9, 13, 17, 21, 25])
+            ax.set_title(f"{label}   peak {peak * TIME_BIN_NS:.1f} ns", fontsize=10)
             self._colorbars.append(self.fig.colorbar(im, ax=ax, fraction=0.046,
                                                      pad=0.02, label="V"))
-            # zoom the time axis to where the signal is
-            active = np.where(np.abs(r).max(axis=(0, 2)) > 0.02 * vmax)[0]
-            if len(active):
-                lo = max(active[0] - 20, 0) * TIME_BIN_NS
-                hi = min(active[-1] + 40, n_bins) * TIME_BIN_NS
-                ax.set_xlim(lo, hi)
         self._draw_strip_hits(ev, r)
 
     def _draw_strip_hits(self, ev, r):
         ax = self.ax_strip
-        strips = np.arange(NUM_STRIPS)
+        strips = np.arange(1, NUM_STRIPS + 1)   # labelled 1-28 as in viz-lappd
         pitch = STRIP_WIDTH_MM + STRIP_SPACING_MM
         if len(ev["x"]):
             perp = -ev["x"] + self.data.pc_half   # back to readout coordinates
@@ -309,7 +323,7 @@ class LAPPDDisplay:
             ax.bar(strips, counts, color="0.75", label="photon hits")
         ax.set_xlabel("strip")
         ax.set_ylabel("photon hits")
-        ax.set_xlim(-0.6, NUM_STRIPS - 0.4)
+        ax.set_xlim(0.4, NUM_STRIPS + 0.6)
         if r is not None:
             ax2 = ax.twinx()
             self._twin = ax2

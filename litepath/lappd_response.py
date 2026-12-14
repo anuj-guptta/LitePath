@@ -696,63 +696,27 @@ def process_hit_dicts(
 
     n = len(pc_hits)
 
-    # Build per-photon arrays from dicts.
-    # In the viz, hit positions (x, y, z) are in mm from the detector centre
-    # which aligns with the PC centre.  The local coordinate axes match the
-    # housing frame: axis_y = vertical = along strips, axis_x = horizontal =
-    # across strips.
-    #
-    # We reconstruct local_u / local_v by projecting the hit position
-    # onto the strip axis (vertical = +Y in the default housing frame)
-    # and the perpendicular axis (horizontal = +X).
-
+    # Strip coordinates (PC-centred, mm): local_u along the strips, local_v
+    # across them.  Use the kernel's values when the hit carries them (the
+    # viz passes them through), so the viewer and batch output number the
+    # strips the same way.  Otherwise rebuild them for the standalone module
+    # with the kernel's convention (engine.kernel._lappd_local_coords):
+    # strip axis s = +y, normal n = +z, local_v = rel . (n x s) = -rel_x,
+    # so strip 0 is at +x.
     defaults = {"arrival_time": 0.0, "wavelength": 350.0}
-
-    # For the default housing (center at origin, Z inward, Y up, X tangential):
-    #   along strips = Y  (up)
-    #   across strips = X (tangential)
-    # The PC centre is at (0, -45, 3.5) in housing local frame, but the viz
-    # sets up the housing JSON with the box around the CAD centre which is
-    # the housing centre, not the PC centre.  The PC hit positions from
-    # _trace_hits() are world-frame positions on the PC plane, which is
-    # at pc_center = (0, -45, 3.5) relative to housing center.
-
-    # We compute local_u / local_v by taking the hit position relative to
-    # PC centre and projecting onto the housing axes.
-    # From the housing JSON, axis_y = (0, 1, 0) = vertical = along strips.
-    # axis_x = (1, 0, 0) = tangential = across strips.
+    pc_cx, pc_cy = 0.0, -45.0   # standalone module PC centre (x, y)
 
     hit_time = np.zeros(n, dtype=np.float32)
     wavelength = np.zeros(n, dtype=np.float32)
-
-    # The default housing has PC centre at (0, -45, 3.5).
-    # We get the PC centre from the first hit's context.
-    # Actually, in the viz, the geometry is fetched from /api/geometry
-    # which returns housing JSON with pc_center.  The caller should
-    # pass this info.  For now, use defaults.
-    # The key insight: the hit position (x, y, z) from _trace_hits() *is*
-    # already in world coordinates on the PC plane.  The PC centre is at
-    # pc_center = (0, -45, 3.5) in the default housing frame.
-    # So the local coords in mm from PC centre are simply:
-    #   rel = hit_pos - pc_center
-    #   local_u = rel . axis_y (along strips)
-    #   local_v = rel . axis_x (across strips)
-
-    # We default to the canonical PC centre for a single-LAPPD viz.
-    pc_cx, pc_cy, pc_cz = 0.0, -45.0, 3.5
-    # Strip axis (along strips = vertical = +Y)
-    ax_y = (0.0, 1.0, 0.0)
-    # Perp axis (across strips = tangential = +X)
-    ax_x = (1.0, 0.0, 0.0)
-
-    lu_arr = np.zeros(n, dtype=np.float32)
-    lv_arr = np.zeros(n, dtype=np.float32)
+    lu_arr = np.zeros(n, dtype=np.float32)   # along strips
+    lv_arr = np.zeros(n, dtype=np.float32)   # across strips
     for i, h in enumerate(pc_hits):
-        rx = h["x"] - pc_cx
-        ry = h["y"] - pc_cy
-        rz = h["z"] - pc_cz
-        lu_arr[i] = rx * ax_x[0] + ry * ax_x[1] + rz * ax_x[2]
-        lv_arr[i] = rx * ax_y[0] + ry * ax_y[1] + rz * ax_y[2]
+        if "local_u" in h and "local_v" in h:
+            lu_arr[i] = h["local_u"]
+            lv_arr[i] = h["local_v"]
+        else:
+            lu_arr[i] = h["y"] - pc_cy
+            lv_arr[i] = -(h["x"] - pc_cx)
         hit_time[i] = h.get("arrival_time", defaults["arrival_time"])
         wavelength[i] = h.get("wavelength", defaults["wavelength"])
 
@@ -765,8 +729,8 @@ def process_hit_dicts(
     syn = np.zeros((n, N_EXPANDED_COLS), dtype=np.float32)
     syn[:, HDI] = float(detector_index)
     syn[:, HDS] = 2.0  # DET_SYS_LAPPD_ANNIE
-    syn[:, HLU] = lv_arr  # PC-centred, along strips
-    syn[:, HLV] = lu_arr  # PC-centred, across strips
+    syn[:, HLU] = lu_arr  # PC-centred, along strips
+    syn[:, HLV] = lv_arr  # PC-centred, across strips
     syn[:, H_ARRIVAL] = hit_time
     syn[:, H_WAVELEN] = wavelength
 

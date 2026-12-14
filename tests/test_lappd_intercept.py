@@ -242,3 +242,27 @@ def test_viewer_matches_batch(geometry):
     assert np.allclose([view["dir"][k] for k in "xyz"], state["dir"], atol=1e-6)
     assert np.allclose([view["intercept"][k] for k in "xyz"], state["intercept"], atol=1e-3)
     assert view["warning"] is None
+
+
+@pytest.mark.parametrize("strip_coords", ["kernel", "rebuilt"])
+def test_viewer_readout_strips_match_batch(geometry, strip_coords):
+    """A beam at x = +40 mm lights the same strips in the viewer as in batch.
+
+    The kernel (and so all batch output) has local_v = -x, putting strip 0
+    at +x; x = +40 mm is perp position 55.75 mm, i.e. strip 8.  The viewer
+    once rebuilt local_v as +x and mirrored the strips.
+    """
+    import litepath.viz_lappd_server as viz
+    from litepath.lappd_response import process_hit_dicts
+
+    viz._geometry = geometry
+    housing = viz._build_housing_json()
+    res = viz._trace_spot_on_lappd((40.0, -45.0, 300.0), (0.0, 0.0, -1.0), 400, 0.2,
+                                   housing, np.random.default_rng(1))
+    hits = res["hits"]
+    assert all("local_v" in h for h in hits if h["type"] == "photocathode")
+    if strip_coords == "rebuilt":   # fallback path: no kernel coordinates
+        hits = [{k: v for k, v in h.items() if k not in ("local_u", "local_v")}
+                for h in hits]
+    side0 = next(iter(process_hit_dicts(hits).values()))["side0"]
+    assert int(side0.max(axis=1).argmax()) in (7, 8, 9)

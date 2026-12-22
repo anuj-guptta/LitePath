@@ -51,3 +51,13 @@ materials:
     model: reflect
     reflectivity: 0.02
     diffuse_fraction: 0.50
+
+  BLACK_LINER:
+    model: reflect
+    reflectivity: 0.12
+    diffuse_fraction: 1.00
+
+  HOLDER_8IN:
+    model: reflect
+    reflectivity: 0.98
+    diffuse_fraction: 0.80

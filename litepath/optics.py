@@ -74,6 +74,10 @@ _BUILTIN_CONFIG: dict[int, OpticalMaterial] = {
         OpticalMaterial(model="reflect", reflectivity=0.30, diffuse_fraction=0.10),
     MaterialID.BLACK_SHEET:
         OpticalMaterial(model="reflect", reflectivity=0.02, diffuse_fraction=0.50),
+    MaterialID.BLACK_LINER:
+        OpticalMaterial(model="reflect", reflectivity=0.12, diffuse_fraction=1.00),
+    MaterialID.HOLDER_8IN:
+        OpticalMaterial(model="reflect", reflectivity=0.98, diffuse_fraction=0.80),
 }
 
 

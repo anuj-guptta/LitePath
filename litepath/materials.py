@@ -25,6 +25,8 @@ class MaterialID(IntEnum):
     ACRYLIC = 5         # 10" PMT holders, LAPPD window
     STEEL = 6           # Inner structure frame
     BLACK_SHEET = 7     # Black tank liner / light-tight barrier
+    BLACK_LINER = 8     # Black liner closing the PMT volume (around the inner structure)
+    HOLDER_8IN = 9      # 8" PMT holders (Hamamatsu)
 
 
 @dataclass
@@ -47,6 +49,8 @@ MATERIAL_TABLE: dict[MaterialID, MaterialProps] = {
     MaterialID.ACRYLIC:      MaterialProps(color=(0.88, 0.90, 0.94), is_sensitive=False),
     MaterialID.STEEL:        MaterialProps(color=(0.50, 0.50, 0.52), is_sensitive=False),
     MaterialID.BLACK_SHEET:  MaterialProps(color=(0.02, 0.02, 0.02), is_sensitive=False),
+    MaterialID.BLACK_LINER:  MaterialProps(color=(0.05, 0.05, 0.05), is_sensitive=False),
+    MaterialID.HOLDER_8IN:   MaterialProps(color=(0.95, 0.95, 0.92), is_sensitive=False),
 }
 
 
@@ -194,11 +198,11 @@ def classify_pmt_hardware(hw_type_index: int,
                           n_triangles: int) -> np.ndarray:
     """Return ``(n_triangles,)`` :class:`MaterialID` for a hardware mesh.
 
-    * Type index 4 → 8" hardware → ``TEFLON`` (white)
+    * Type index 4 → 8" hardware → ``HOLDER_8IN`` (white)
     * Type index 5 → 10" hardware → ``ACRYLIC`` (frosted)
     """
     if hw_type_index == 4:
-        mid = MaterialID.TEFLON
+        mid = MaterialID.HOLDER_8IN
     elif hw_type_index == 5:
         mid = MaterialID.ACRYLIC
     else:

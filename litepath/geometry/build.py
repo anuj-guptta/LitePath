@@ -148,6 +148,33 @@ class Geometry:
     pmt_info: Optional[dict] = None
 
 
+# Black liner closing the PMT volume: an octagonal box around the inner structure, with closed lids.
+# face distance = from the tank axis to the middle of each side face (the inner structure's faces are at 1277 mm)
+BLACK_LINER_FACE_DISTANCE_MM = 1307.0
+BLACK_LINER_Z_MIN_MM = 157.0
+BLACK_LINER_Z_MAX_MM = 3591.0
+
+
+def black_liner_mesh(face_distance=BLACK_LINER_FACE_DISTANCE_MM, z_min=BLACK_LINER_Z_MIN_MM,
+                     z_max=BLACK_LINER_Z_MAX_MM):
+    """Vertices (18, 3) and triangles (32, 3) of the closed octagonal black liner.
+
+    Corners at 0, 45, ... deg, faces at 22.5 + k*45 deg, as the inner structure in the LitePath frame.
+    """
+    r = face_distance / np.cos(np.pi / 8)          # centre to corner
+    a = np.arange(8) * np.pi / 4                   # corner angles 0, 45, ... deg
+    ring = np.stack([r * np.cos(a), r * np.sin(a)], axis=1)
+    verts = np.concatenate([np.column_stack([ring, np.full(8, z_min)]),
+                            np.column_stack([ring, np.full(8, z_max)]),
+                            [[0.0, 0.0, z_min], [0.0, 0.0, z_max]]]).astype(np.float32)
+    tris = []
+    for k in range(8):
+        j = (k + 1) % 8
+        tris += [(k, j, 8 + j), (k, 8 + j, 8 + k)]        # side face
+        tris += [(16, j, k), (17, 8 + k, 8 + j)]          # bottom and top lid
+    return verts, np.array(tris, dtype=np.int32)
+
+
 def build_surfboards(n: int, tank_z_min: float, tank_z_max: float) -> np.ndarray:
     """Build oriented-box data for N surfboard obscurant panels.
 
@@ -372,6 +399,13 @@ def build_geometry(
         else:
             verts, tris = gdml_parser.parse_gdml(gdml_path)
         verts = structure_to_frame(verts)
+
+    # ---- Stage 1a: close the PMT volume with the black liner (with the structure) ----
+    n_structure_tris = tris.shape[0]
+    if not no_gdml:
+        liner_verts, liner_tris = black_liner_mesh()
+        tris = np.concatenate([tris, liner_tris + len(verts)]).astype(np.int32)
+        verts = np.concatenate([verts, liner_verts]).astype(np.float32)
 
     # ---- Stage 1b: build BVH for structure mesh ----
     from litepath.bvh import build_bvh
@@ -624,9 +658,10 @@ def build_geometry(
         if pmt_hw_tris.shape[0] > 0:
             print(f"  PMT HW meshes: {pmt_hw_tris.shape[0]} total tris")
 
-    # Default: all structure mesh triangles are TEFLON (ID 4)
+    # Default: all structure mesh triangles are TEFLON (ID 4); the black liner box at the end is BLACK_LINER (ID 8)
     n_tris = tris.shape[0]
-    mesh_material_ids = np.full(n_tris, 4, dtype=np.int32) if n_tris > 0 else np.zeros(0, dtype=np.int32)
+    mesh_material_ids = np.full(n_tris, 4, dtype=np.int32)       # TEFLON: the inner structure
+    mesh_material_ids[n_structure_tris:] = 8                     # BLACK_LINER: the closing box
 
     return Geometry(
         mesh_vertices=verts,

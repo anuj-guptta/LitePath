@@ -316,7 +316,7 @@ def build_hw_tris_arrays(
     hw_tris : (T_hw, 9) float32
         Each row is 3 vertices in local frame.
     hw_mat_ids : (T_hw,) int32
-        Material ID per triangle (TEFLON=4 or ACRYLIC=5).
+        Material ID per triangle (HOLDER_8IN=9 or ACRYLIC=5).
     hw_offsets : (3,) int32
         Start index for mesh types 4, 5 plus sentinel.
     """

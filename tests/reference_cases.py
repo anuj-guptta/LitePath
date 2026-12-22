@@ -30,7 +30,11 @@ MUONS = "tests/reference/inputs/muons3.txt"
 # references used annie-2022-scan, which reproduces the runs made with the
 # older flags "--pmt-csv PMTPositions_Scan.txt --surfboard 3".
 FULL = ["--geometry", "annie-2026-data"]
-FULL_MUONS = ["batch", *FULL, "--muon-file", MUONS, "--seed", "7", "-o", "{out}"]
+# The batch defaults before the FY26 tuning: the cases pin them so they keep testing the same
+# runs; a case's own options come later and override them.
+PRE_TUNING = ["--photons-per-cm", "150", "--max-bounces", "0",
+              "--water-absorption-mm", "0", "--water-scattering-mm", "0"]
+FULL_MUONS = ["batch", *FULL, *PRE_TUNING, "--muon-file", MUONS, "--seed", "7", "-o", "{out}"]
 
 # LAPPD digitisation sums currents with parallel atomic adds, so the order of
 # float additions (and the last bits of the result) can vary between runs.
@@ -51,7 +55,7 @@ CASES = [
         (*FULL_MUONS, "--photons-per-cm", "30", "--pmt-response", "--lappd-response"),
     )),
     Case("full_burst", (
-        ("batch", *FULL, "--light-burst", "--burst-n-phots", "20000", "--events", "2",
+        ("batch", *FULL, *PRE_TUNING, "--light-burst", "--burst-n-phots", "20000", "--events", "2",
          "--pmt-response", "--seed", "7", "-o", "{out}"),
     )),
     Case("full_optics", (
@@ -63,7 +67,7 @@ CASES = [
          "--photons-per-cm-scint", "20"),
     )),
     Case("full_bare_lappd", (
-        ("batch", "--pmt-csv", "PMTPositions_Scan.txt", "--manifest", "component_manifest.json",
+        ("batch", *PRE_TUNING, "--pmt-csv", "PMTPositions_Scan.txt", "--manifest", "component_manifest.json",
          "--lappd-model", "default", "--muon-file", MUONS, "--photons-per-cm", "30",
          "--seed", "7", "-o", "{out}"),
     ), needs=("component_manifest.json",)),

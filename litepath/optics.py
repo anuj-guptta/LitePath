@@ -65,7 +65,7 @@ _BUILTIN_CONFIG: dict[int, OpticalMaterial] = {
     MaterialID.PHOTOCATHODE:
         OpticalMaterial(model="fresnel", refractive_index=1.50, is_sensitive=True),
     MaterialID.PVC:
-        OpticalMaterial(model="reflect", reflectivity=0.05, diffuse_fraction=0.50),
+        OpticalMaterial(model="reflect", reflectivity=0.70, diffuse_fraction=0.50),
     MaterialID.TEFLON:
         OpticalMaterial(model="reflect", reflectivity=0.98, diffuse_fraction=0.80),
     MaterialID.ACRYLIC:
@@ -77,7 +77,7 @@ _BUILTIN_CONFIG: dict[int, OpticalMaterial] = {
     MaterialID.BLACK_LINER:
         OpticalMaterial(model="reflect", reflectivity=0.12, diffuse_fraction=1.00),
     MaterialID.HOLDER_8IN:
-        OpticalMaterial(model="reflect", reflectivity=0.98, diffuse_fraction=0.80),
+        OpticalMaterial(model="reflect", reflectivity=0.90, diffuse_fraction=0.80),
 }
 
 

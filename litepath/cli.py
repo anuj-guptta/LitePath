@@ -243,8 +243,8 @@ def build_parser() -> argparse.ArgumentParser:
                             "'downward' = mostly -Z (atmospheric), "
                             "'isotropic' = uniform on sphere (default), "
                             "'beam' = forward along +Y (beam direction)")
-    batch.add_argument("--photons-per-cm", type=int, default=150,
-                       help="Photons per cm along the muon track")
+    batch.add_argument("--photons-per-cm", type=int, default=60,
+                       help="Photons per cm along the muon track (tuned to FY26 ANNIE data)")
     batch.add_argument("--batch-size", type=int, default=50,
                        help="Events per GPU launch (default: 50, higher = faster)")
     batch.add_argument("--output-dir", "-o", type=Path, default=Path("results"),
@@ -288,14 +288,14 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Slow scintillation decay time in ns (default: 20.0)")
     batch.add_argument("--fast-fraction", type=float, default=0.95,
                        help="Fraction of scintillation light in the fast component (default: 0.95)")
-    batch.add_argument("--max-bounces", type=int, default=0,
-                        help="Number of surface reflections per photon (0 = off)")
+    batch.add_argument("--max-bounces", type=int, default=6,
+                        help="Number of surface reflections per photon (0 = off, default: 6, tuned)")
     batch.add_argument("--optics-config", type=Path, default=None,
                         help="YAML file with per-material optical properties")
-    batch.add_argument("--water-absorption-mm", type=float, default=0.0,
-                        help="Water absorption length in mm (0 = off, default: 0)")
-    batch.add_argument("--water-scattering-mm", type=float, default=0.0,
-                        help="Rayleigh scattering length in mm (0 = off, default: 0)")
+    batch.add_argument("--water-absorption-mm", type=float, default=115000.0,
+                        help="Water absorption length in mm (0 = off, default: 115000, tuned)")
+    batch.add_argument("--water-scattering-mm", type=float, default=100000.0,
+                        help="Rayleigh scattering length in mm (0 = off, default: 100000, tuned)")
     batch.add_argument("--seed", type=int, default=None, help="Random seed")
     batch.add_argument("--light-burst", action="store_true",
                        help="Isotropic light burst (instead of muon Cherenkov)")

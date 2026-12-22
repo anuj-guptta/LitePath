@@ -392,10 +392,10 @@ class BatchConfig:
     muon_file: Optional[Path] = None
     muon_mode: str = "isotropic"  # "downward", "isotropic", or "beam"
 
-    # Photon generation
-    photons_per_cm: int = 150
+    # Photon generation (photons_per_cm and max_bounces tuned to FY26 ANNIE data)
+    photons_per_cm: int = 60
     wavelength_nm: float = 350.0
-    max_bounces: int = 0
+    max_bounces: int = 6
     batch_size: int = 50
 
     # Scintillation generation
@@ -425,9 +425,9 @@ class BatchConfig:
     output_dir: Path = Path("results")
     record_events: bool = True
 
-    # Water attenuation
-    water_absorption_mm: float = 0.0
-    water_scattering_mm: float = 0.0
+    # Water attenuation (tuned to FY26 ANNIE data)
+    water_absorption_mm: float = 115000.0
+    water_scattering_mm: float = 100000.0
 
     # Reproducibility
     seed: Optional[int] = None

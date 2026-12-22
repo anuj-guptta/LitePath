@@ -495,11 +495,14 @@ def evaluate_hits(
     if mirror.size:
         refl = mirror[rng.random(mirror.size) < table.reflectivity[ids[mirror]]]
         if refl.size:
+            n_r = nrm[refl].copy()
+            back = np.sum(inc[refl] * n_r, axis=1) > 0.0       # photon hit the surface from its back
+            n_r[back] = -n_r[back]                             # so turn the normal to face the photon
             diffuse = rng.random(refl.size) < table.diffuse_fraction[ids[refl]]
             action[refl] = ACTION_REFLECT
             d, s = refl[diffuse], refl[~diffuse]
             if d.size:
-                new_dir[d] = cosine_weighted_hemisphere_v(nrm[d], rng)
-            new_dir[s] = specular_reflect_v(inc[s], nrm[s])
+                new_dir[d] = cosine_weighted_hemisphere_v(n_r[diffuse], rng)
+            new_dir[s] = specular_reflect_v(inc[s], n_r[~diffuse])
     return action, new_dir
 
